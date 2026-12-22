@@ -22,11 +22,16 @@ function limpo($t) {
 function meta($h, $nome) {
     // aceita os atributos em qualquer ordem, com ou sem aspas simples
     preg_match_all('/<meta\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>/i', $h, $tags);
+    $valor = '';
+    // a página tem um cabeçalho genérico e depois o do imóvel: vale o último específico
     foreach ($tags[0] as $tag) {
         if (!preg_match('/(?:property|name)\s*=\s*["\']?' . preg_quote($nome, '/') . '(?=["\'\s\/>])/i', $tag)) continue;
-        if (preg_match('/content\s*=\s*("|\')(.*?)\1/is', $tag, $m)) return limpo($m[2]);
+        if (preg_match('/content\s*=\s*("|\')(.*?)\1/is', $tag, $m)) {
+            $v = limpo($m[2]);
+            if ($v !== '' && $v !== 'Ades Imoveis') $valor = $v;
+        }
     }
-    return '';
+    return $valor;
 }
 function num($re, $t) { return preg_match($re, $t, $m) ? (int)$m[1] : 0; }
 
@@ -48,7 +53,10 @@ foreach (['V' => 'Venda', 'L' => 'Aluguel'] as $filtro => $neg) {
         $h = baixar($base . 'detalhes.asp?id=' . $id);
         // og:title no formato "Casa | Santa Amelia | R$ 630.000,00"
         $titulo = meta($h, 'og:title');
-        if (substr_count($titulo, '|') < 2 && preg_match('#<title[^>]*>(.*?)</title>#is', $h, $tt)) $titulo = limpo($tt[1]);
+        if (substr_count($titulo, '|') < 2) {
+            preg_match_all('#<title[^>]*>(.*?)</title>#is', $h, $tt);
+            foreach ($tt[1] as $x) if (substr_count($x, '|') >= 2) $titulo = limpo($x);
+        }
         $p = array_map('trim', explode('|', $titulo));
         if (count($p) < 3 && empty($avisou)) { $avisou = true; echo "Imóvel $id sem título esperado: '$titulo' (" . strlen($h) . " bytes)\n" . substr($h, 0, 1500) . "\n"; }
         if (count($p) < 3) { if (isset($velhos[$neg . $id])) $saida[] = $velhos[$neg . $id]; continue; }
