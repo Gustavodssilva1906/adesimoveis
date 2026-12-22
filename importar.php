@@ -8,8 +8,11 @@ $base = 'https://adesimoveis.com.br/';
 function baixar($url) {
     $c = curl_init($url);
     curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_TIMEOUT => 30, CURLOPT_USERAGENT => 'ImportadorAdeS/1.0']);
+        CURLOPT_TIMEOUT => 60, CURLOPT_ENCODING => '', CURLOPT_COOKIEFILE => '',
+        CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; ImportadorAdeS/1.0)']);
     $h = curl_exec($c);
+    $cod = curl_getinfo($c, CURLINFO_HTTP_CODE);
+    if ($cod !== 200 || !$h) echo "FALHA $url | HTTP $cod | " . curl_error($c) . "\n";
     if (curl_getinfo($c, CURLINFO_HTTP_CODE) !== 200 || !$h) return '';
     return mb_check_encoding($h, 'UTF-8') ? $h : mb_convert_encoding($h, 'UTF-8', 'ISO-8859-1');
 }
@@ -17,8 +20,13 @@ function limpo($t) {
     return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
 }
 function meta($h, $nome) {
-    $re = '/<meta[^>]+(?:property|name)=["\']' . preg_quote($nome, '/') . '["\'][^>]+content=("|\')(.*?)\1/isu';
-    return preg_match($re, $h, $m) ? limpo($m[2]) : '';
+    // aceita os atributos em qualquer ordem, com ou sem aspas simples
+    preg_match_all('/<meta\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>/i', $h, $tags);
+    foreach ($tags[0] as $tag) {
+        if (!preg_match('/(?:property|name)\s*=\s*["\']?' . preg_quote($nome, '/') . '(?=["\'\s\/>])/i', $tag)) continue;
+        if (preg_match('/content\s*=\s*("|\')(.*?)\1/is', $tag, $m)) return limpo($m[2]);
+    }
+    return '';
 }
 function num($re, $t) { return preg_match($re, $t, $m) ? (int)$m[1] : 0; }
 
@@ -31,6 +39,7 @@ $saida = [];
 foreach (['V' => 'Venda', 'L' => 'Aluguel'] as $filtro => $neg) {
     $lista = baixar($base . 'resultado.asp?filtro=' . $filtro);
     preg_match_all('/detalhes\.asp\?id(?:_imovel)?=(\d+)/i', $lista, $m);
+    echo "Lista $neg: " . strlen($lista) . " bytes, " . count(array_unique($m[1])) . " imóveis\n";
     if (!$m[1]) { // lista não lida: mantém o que já havia desta modalidade
         foreach ($velhos as $o) if ($o['neg'] === $neg) $saida[] = $o;
         continue;
@@ -38,7 +47,10 @@ foreach (['V' => 'Venda', 'L' => 'Aluguel'] as $filtro => $neg) {
     foreach (array_unique($m[1]) as $id) {
         $h = baixar($base . 'detalhes.asp?id=' . $id);
         // og:title no formato "Casa | Santa Amelia | R$ 630.000,00"
-        $p = array_map('trim', explode('|', meta($h, 'og:title')));
+        $titulo = meta($h, 'og:title');
+        if (substr_count($titulo, '|') < 2 && preg_match('#<title[^>]*>(.*?)</title>#is', $h, $tt)) $titulo = limpo($tt[1]);
+        $p = array_map('trim', explode('|', $titulo));
+        if (count($p) < 3 && empty($avisou)) { $avisou = true; echo "Imóvel $id sem título esperado: '$titulo' (" . strlen($h) . " bytes)\n" . substr($h, 0, 1500) . "\n"; }
         if (count($p) < 3) { if (isset($velhos[$neg . $id])) $saida[] = $velhos[$neg . $id]; continue; }
         // todos os links de fotos deste imóvel
         preg_match_all('#https://corretorsipisistemas\.com\.br/fotos/\d+/' . $id . '_[^"\'<>\s)]+\.(?:jpe?g|png|webp)#i', $h, $f);
