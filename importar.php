@@ -1,0 +1,62 @@
+<?php
+// Lê o site atual da AdeS e grava imoveis.json. Rodar pelo cron da hospedagem a cada hora:
+// 0 * * * * php /caminho/da/pasta/importar.php
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
+set_time_limit(0);
+$base = 'https://adesimoveis.com.br/';
+
+function baixar($url) {
+    $c = curl_init($url);
+    curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_TIMEOUT => 30, CURLOPT_USERAGENT => 'ImportadorAdeS/1.0']);
+    $h = curl_exec($c);
+    if (curl_getinfo($c, CURLINFO_HTTP_CODE) !== 200 || !$h) return '';
+    return mb_check_encoding($h, 'UTF-8') ? $h : mb_convert_encoding($h, 'UTF-8', 'ISO-8859-1');
+}
+function limpo($t) {
+    return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+}
+function meta($h, $nome) {
+    $re = '/<meta[^>]+(?:property|name)=["\']' . preg_quote($nome, '/') . '["\'][^>]+content=("|\')(.*?)\1/isu';
+    return preg_match($re, $h, $m) ? limpo($m[2]) : '';
+}
+function num($re, $t) { return preg_match($re, $t, $m) ? (int)$m[1] : 0; }
+
+$trava = fopen(__DIR__ . '/importar.lock', 'c');
+if (!flock($trava, LOCK_EX | LOCK_NB)) exit; // já há uma leitura em andamento
+$arq = __DIR__ . '/imoveis.json';
+$velhos = [];
+foreach ((is_file($arq) ? json_decode(file_get_contents($arq), true) : null) ?: [] as $o) $velhos[$o['neg'] . $o['id']] = $o;
+$saida = [];
+foreach (['V' => 'Venda', 'L' => 'Aluguel'] as $filtro => $neg) {
+    $lista = baixar($base . 'resultado.asp?filtro=' . $filtro);
+    preg_match_all('/detalhes\.asp\?id(?:_imovel)?=(\d+)/i', $lista, $m);
+    if (!$m[1]) { // lista não lida: mantém o que já havia desta modalidade
+        foreach ($velhos as $o) if ($o['neg'] === $neg) $saida[] = $o;
+        continue;
+    }
+    foreach (array_unique($m[1]) as $id) {
+        $h = baixar($base . 'detalhes.asp?id=' . $id);
+        // og:title no formato "Casa | Santa Amelia | R$ 630.000,00"
+        $p = array_map('trim', explode('|', meta($h, 'og:title')));
+        if (count($p) < 3) { if (isset($velhos[$neg . $id])) $saida[] = $velhos[$neg . $id]; continue; }
+        // todos os links de fotos deste imóvel
+        preg_match_all('#https://corretorsipisistemas\.com\.br/fotos/\d+/' . $id . '_[^"\'<>\s)]+\.(?:jpe?g|png|webp)#i', $h, $f);
+        $fotos = array_values(array_unique($f[0]));
+        $t = limpo($h);
+        $saida[] = [
+            'id' => (int)$id, 'neg' => $neg, 'tipo' => $p[0], 'bairro' => $p[1],
+            'preco' => (float)str_replace(',', '.', preg_replace('/[^\d,]/', '', $p[2])),
+            'q' => num('/(\d+)\s*Quarto/iu', $t), 'b' => num('/(\d+)\s*Banheiro/iu', $t),
+            'v' => num('/(\d+)\s*Vaga/iu', $t), 'm2' => num('/(\d+)\s*m²\s*área/iu', $t),
+            'foto' => $fotos[0] ?? meta($h, 'og:image'), 'fotos' => $fotos, 'desc' => meta($h, 'og:description'),
+        ];
+        sleep(1); // não sobrecarregar o site atual
+    }
+}
+$antes = count($velhos);
+// se a leitura falhar ou vier muito incompleta, mantém os dados anteriores
+if (!$saida || count($saida) < $antes / 2) { fwrite(STDERR, "Leitura incompleta; nada alterado.\n"); exit(1); }
+file_put_contents("$arq.tmp", json_encode($saida, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+rename("$arq.tmp", $arq);
+echo count($saida) . " imóveis importados\n";
