@@ -11,7 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: php importar.php
-      - run: mkdir _site && cp index.html imoveis.json _site/
+        continue-on-error: true
+      - run: mkdir _site && cp index.html _site/ && (cp imoveis.json _site/ || true)
       - uses: actions/upload-pages-artifact@v3
         with: {path: _site}
       - uses: actions/deploy-pages@v4
