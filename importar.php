@@ -64,12 +64,28 @@ foreach (['V' => 'Venda', 'L' => 'Aluguel'] as $filtro => $neg) {
         preg_match_all('#https://corretorsipisistemas\.com\.br/fotos/\d+/' . $id . '_[^"\'<>\s)]+\.(?:jpe?g|png|webp)#i', $h, $f);
         $fotos = array_values(array_unique($f[0]));
         $t = limpo($h);
+        // descrição completa: texto entre o código do anúncio e o quadro de preço, mantendo os parágrafos
+        $x = preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $h);
+        $x = preg_replace('#<br\s*/?>|</(p|div|h[1-6]|li|ul|tr)>#i', "\n", $x);
+        $x = html_entity_decode(strip_tags($x), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $x = preg_replace(["/[^\S\n]+/u", "/ ?\n ?/", "/\n{2,}/"], [' ', "\n", "\n"], $x);
+        $cidade = ''; $desc = '';
+        if (preg_match('/([^\n]*?)\s*C[oó]digo do An[uú]ncio:\s*\d+(.*?)(?=(?:Vende-se|Aluga-se|Aluguel)\s*\/|Quer saber mais|$)/isu', $x, $d)) {
+            $cidade = trim($d[1]);
+            $linhas = array_values(array_filter(array_map('trim', explode("\n", $d[2]))));
+            // as primeiras linhas curtas são as características, já exibidas à parte
+            while ($linhas && mb_strlen($linhas[0]) < 60 && preg_match('/\d\s*(m²|Quarto|Vaga|Su[ií]te|Banheiro|Sala)/iu', $linhas[0])) array_shift($linhas);
+            $desc = implode("\n\n", $linhas);
+        }
+        $lat = $lng = null;
+        if (preg_match('/mapa\.asp\?x=(-?\d+\.\d+)&(?:amp;)?y=(-?\d+\.\d+)/i', $h, $g)) { $lat = (float)$g[1]; $lng = (float)$g[2]; }
         $saida[] = [
             'id' => (int)$id, 'neg' => $neg, 'tipo' => $p[0], 'bairro' => $p[1],
             'preco' => (float)str_replace(',', '.', preg_replace('/[^\d,]/', '', $p[2])),
             'q' => num('/(\d+)\s*Quarto/iu', $t), 'b' => num('/(\d+)\s*Banheiro/iu', $t),
             'v' => num('/(\d+)\s*Vaga/iu', $t), 'm2' => num('/(\d+)\s*m²\s*área/iu', $t),
-            'foto' => $fotos[0] ?? meta($h, 'og:image'), 'fotos' => $fotos, 'desc' => meta($h, 'og:description'),
+            'foto' => $fotos[0] ?? meta($h, 'og:image'), 'fotos' => $fotos, 'desc' => $desc ?: meta($h, 'og:description'),
+            'cidade' => $cidade, 'lat' => $lat, 'lng' => $lng,
         ];
         sleep(1); // não sobrecarregar o site atual
     }
