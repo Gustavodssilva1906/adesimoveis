@@ -1,6 +1,6 @@
 name: Atualizar site
 on:
-  schedule: [{cron: '17 * * * *'}]
+  schedule: [{cron: '17 9 * * *'}]
   push: {branches: [main]}
   workflow_dispatch:
 permissions: {contents: read, pages: write, id-token: write}
